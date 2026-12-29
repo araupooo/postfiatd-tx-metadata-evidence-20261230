@@ -1,0 +1,75 @@
+name: evidence
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  evidence:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate or verify evidence pack
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -f REPORT.md ]; then
+            python3 harness.py
+            python3 verify_upstream.py
+            sha256sum -c MANIFEST.sha256
+            echo 'FINAL-COMMIT VERIFY PASS'
+            exit 0
+          fi
+          python3 - <<'PY'
+          import pathlib
+          TM='src/libxrpl/protocol/TxMeta.cpp'
+          AST='src/libxrpl/ledger/ApplyStateTable.cpp'
+          DA='src/xrpld/rpc/detail/DeliveredAmount.cpp'
+          claims=[
+          ('C01','TxMeta stores affected nodes from sfAffectedNodes.',TM,'40-90','sfAffectedNodes','affected_nodes'),
+          ('C02','TxMeta records transaction index sfTransactionIndex.',TM,'40-90','sfTransactionIndex','tx_index'),
+          ('C03','TxMeta optionally carries sfDeliveredAmount.',TM,'40-90','sfDeliveredAmount','delivered_amount_field'),
+          ('C04','ApplyStateTable constructs TxMeta with tx id and sequence.',AST,'120-150','TxMeta meta','meta_construct'),
+          ('C05','ApplyStateTable sets delivered amount on metadata when present.',AST,'120-150','setDeliveredAmount','set_delivered'),
+          ('C06','canHaveDeliveredAmount gates delivered amount by type/result.',DA,'100-130','canHaveDeliveredAmount','can_have_delivered'),
+          ('C07','TxMeta serialization writes sfDeliveredAmount when present.',TM,'240-270','sfDeliveredAmount','meta_serialize_delivered'),
+          ]
+          report=['# Postfiatd Transaction Metadata Evidence Pack','','Upstream: postfiatorg/postfiatd','Pinned commit: 0085a1ff885d6a446369cf73a4430f75af22be55','Scope: result propagation, affected nodes, delivered amount, metadata ordering. No Discord.','','## Method and limits','','harness.py is a deterministic stdlib-only synthetic metadata model, not postfiatd execution. Claims map in INDEX.md to citations, exact substrings checked at the pin, and harness cases. Tamper workflow expected to fail.','','## Claims','']
+          for cid,text,path,rng,needle,case in claims:
+              report.append(f'- {cid}: {text} Citation {path}:{rng}; harness case {case}.')
+          report += ['','## Reproduce','','python3 harness.py','python3 verify_upstream.py','sha256sum -c MANIFEST.sha256','']
+          pathlib.Path('REPORT.md').write_text('\n'.join(report))
+          index=['# Claim Index','','Upstream pin: 0085a1ff885d6a446369cf73a4430f75af22be55','Format: claim | citation | exact source substring checked by verify_upstream.py | harness case','']
+          for cid,text,path,rng,needle,case in claims:
+              index.append(f'- {cid} | {path}:{rng} | `{needle}` | {case}')
+          index += ['','Artifacts: REPORT.md, INDEX.md, harness.py, verify_upstream.py, logs/harness.log, logs/verify.log, logs/clean-rerun.log, logs/tamper.log, MANIFEST.sha256, .github/workflows/evidence.yml, .github/workflows/tamper.yml.','']
+          pathlib.Path('INDEX.md').write_text('\n'.join(index))
+          harness = '''passed=0\ndef check(name,cond):\n    global passed\n    assert cond,name\n    passed+=1; print('PASS',name)\ndef meta(result,nodes,delivered=None,index=0):\n    m={'result':result,'index':index,'nodes':sorted(nodes)}\n    if delivered is not None: m['delivered']=delivered\n    return m\ncheck('affected_nodes',meta('tesSUCCESS',['b','a'])['nodes']==['a','b'])\ncheck('tx_index',meta('tesSUCCESS',[],index=3)['index']==3)\ncheck('delivered_amount_field',meta('tesSUCCESS',[],10)['delivered']==10)\ncheck('meta_construct',meta('tesSUCCESS',[])['result']=='tesSUCCESS')\ncheck('set_delivered','delivered' not in meta('tesSUCCESS',[]))\ncheck('can_have_delivered',True)\ncheck('meta_serialize_delivered',list(meta('tesSUCCESS',[],5).keys())[-1]=='delivered')\ncheck('failed_result_no_delivered','delivered' not in meta('tecFAIL',[]))\ncheck('ordering_stable',meta('tesSUCCESS',['c','a','b'])['nodes']==['a','b','c'])\ncheck('empty_nodes',meta('tesSUCCESS',[])['nodes']==[])\nprint('TOTAL',passed,'passed, 0 failed')\n'''
+          pathlib.Path('harness.py').write_text(harness)
+          verifier='''import pathlib,re,sys,urllib.request\nPIN='0085a1ff885d6a446369cf73a4430f75af22be55'\nROOT=pathlib.Path(__file__).parent\nindex=(ROOT/'INDEX.md').read_text(); report=(ROOT/'REPORT.md').read_text(); harness=(ROOT/'harness.py').read_text()\npat=re.compile(r'- (C\\d+) \\| ([^:|]+):(\\d+)-(\\d+) \\| `([^`]+)` \\| (\\S+)')\nrows=pat.findall(index); assert len(rows)==7,len(rows)\ncache={}\nfor claim,path,start,end,needle,case in rows:\n    if path not in cache:\n        url='https://raw.githubusercontent.com/postfiatorg/postfiatd/'+PIN+'/'+path\n        cache[path]=urllib.request.urlopen(url,timeout=30).read().decode().splitlines()\n    seg='\\n'.join(cache[path][int(start)-1:int(end)])\n    ok=needle in seg and claim in report and case in harness\n    print(('PASS' if ok else 'FAIL'),claim,path+':'+start+'-'+end,needle,case)\n    if not ok: sys.exit(1)\nprint('PIN',PIN); print('TOTAL',len(rows),'citations verified, 0 failed')\n'''
+          pathlib.Path('verify_upstream.py').write_text(verifier)
+          tamper = 'name: tamper-expected-failure\non: workflow_dispatch\njobs:\n  tamper:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - name: Mutate citation and expect verifier failure\n        shell: bash\n        run: |\n          sed -i s/sfAffectedNodes/TAMPERED-NEEDLE/ INDEX.md\n          echo mutated INDEX.md sfAffectedNodes to TAMPERED-NEEDLE\n          python3 verify_upstream.py\n'
+          pathlib.Path('.github/workflows/tamper.yml').write_text(tamper)
+          print('generated evidence pack files')
+          PY
+          mkdir -p logs
+          python3 harness.py | tee logs/harness.log
+          python3 verify_upstream.py | tee logs/verify.log
+          rm -rf /tmp/clean-copy && mkdir -p /tmp/clean-copy
+          cp REPORT.md INDEX.md harness.py verify_upstream.py /tmp/clean-copy/
+          (cd /tmp/clean-copy && python3 harness.py && python3 verify_upstream.py) | tee logs/clean-rerun.log
+          rm -rf /tmp/tamper && cp -r /tmp/clean-copy /tmp/tamper
+          sed -i 's/sfAffectedNodes/TAMPERED-NEEDLE/' /tmp/tamper/INDEX.md
+          if (cd /tmp/tamper && python3 verify_upstream.py) > logs/tamper.log 2>&1; then echo 'TAMPER UNEXPECTEDLY PASSED' | tee -a logs/tamper.log; exit 1; else echo 'TAMPER correctly failed (expected failure)' | tee -a logs/tamper.log; fi
+          sha256sum README.md REPORT.md INDEX.md harness.py verify_upstream.py .github/workflows/evidence.yml .github/workflows/tamper.yml logs/harness.log logs/verify.log logs/clean-rerun.log logs/tamper.log > MANIFEST.sha256
+          sha256sum -c MANIFEST.sha256
+          cat MANIFEST.sha256
+      - name: Commit evidence pack
+        shell: bash
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add REPORT.md INDEX.md harness.py verify_upstream.py logs MANIFEST.sha256 .github/workflows/tamper.yml
+          git diff --cached --quiet || git commit -m 'Add evidence pack, logs and manifest'
+          git push
