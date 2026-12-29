@@ -1,0 +1,11 @@
+PASS affected_nodes
+PASS tx_index
+PASS delivered_amount_field
+PASS meta_construct
+PASS set_delivered
+PASS can_have_delivered
+PASS meta_serialize_delivered
+PASS failed_result_no_delivered
+PASS ordering_stable
+PASS empty_nodes
+TOTAL 10 passed, 0 failed

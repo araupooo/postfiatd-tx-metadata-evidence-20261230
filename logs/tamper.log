@@ -1,0 +1,2 @@
+FAIL C01 src/libxrpl/protocol/TxMeta.cpp:40-90 TAMPERED-NEEDLE affected_nodes
+TAMPER correctly failed (expected failure)

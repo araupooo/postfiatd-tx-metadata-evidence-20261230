@@ -1,0 +1,20 @@
+PASS affected_nodes
+PASS tx_index
+PASS delivered_amount_field
+PASS meta_construct
+PASS set_delivered
+PASS can_have_delivered
+PASS meta_serialize_delivered
+PASS failed_result_no_delivered
+PASS ordering_stable
+PASS empty_nodes
+TOTAL 10 passed, 0 failed
+PASS C01 src/libxrpl/protocol/TxMeta.cpp:40-90 sfAffectedNodes affected_nodes
+PASS C02 src/libxrpl/protocol/TxMeta.cpp:40-90 sfTransactionIndex tx_index
+PASS C03 src/libxrpl/protocol/TxMeta.cpp:40-90 sfDeliveredAmount delivered_amount_field
+PASS C04 src/libxrpl/ledger/ApplyStateTable.cpp:120-150 TxMeta meta meta_construct
+PASS C05 src/libxrpl/ledger/ApplyStateTable.cpp:120-150 setDeliveredAmount set_delivered
+PASS C06 src/xrpld/rpc/detail/DeliveredAmount.cpp:100-130 canHaveDeliveredAmount can_have_delivered
+PASS C07 src/libxrpl/protocol/TxMeta.cpp:240-270 sfDeliveredAmount meta_serialize_delivered
+PIN 0085a1ff885d6a446369cf73a4430f75af22be55
+TOTAL 7 citations verified, 0 failed
